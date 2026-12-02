@@ -36,6 +36,28 @@ export type EnqueueJobInput =
       useSheetImage?: boolean;
     }
   | {
+      kind: "llm-expand-character-variation";
+      projectId: string;
+      characterId: string;
+      variationId: string;
+      brief?: string;
+      useBaseSheetImage?: boolean;
+      providerId?: string;
+      model?: string;
+    }
+  | {
+      kind: "pixai-generate-character-variation";
+      projectId: string;
+      characterId: string;
+      variationId: string;
+      promptOverride?: string;
+      negativePrompt?: string;
+      aspectRatio?: PixaiAspectRatio;
+      useBaseSheetReference?: boolean;
+      useProjectStyleReference?: boolean;
+      mode?: PixaiInferenceMode;
+    }
+  | {
       kind: "pixai-generate-asset";
       projectId: string;
       targetType: AssetJobTargetType;
@@ -75,6 +97,7 @@ export type EnqueueJobInput =
       plotBrief: string;
       backgroundId?: string;
       characterIds?: string[];
+      characterVariations?: Record<string, string>;
       elementIds?: string[];
       providerId?: string;
       model?: string;

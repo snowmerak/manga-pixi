@@ -4,24 +4,33 @@ import {
   addCharacterExtraMedia,
   createBackground,
   createCharacter,
+  createCharacterVariation,
   createElement,
+  createIllustration,
+  createMangaPage,
   createProject,
   deleteBackground,
   deleteCharacter,
+  deleteCharacterVariation,
   deleteElement,
   getBackgroundById,
   getCharacterById,
+  getCharacterVariationById,
   getElementById,
+  getIllustrationById,
   getMediaAssetByPixaiTaskId,
   insertMediaAsset,
   listBackgroundsByProject,
   listCharactersByProject,
   listElementsByProject,
+  listVariationsByCharacter,
   openDatabase,
   removeCharacterExtraMedia,
   updateBackground,
   updateCharacter,
+  updateCharacterVariation,
   updateElement,
+  updateMangaPanel,
 } from "@/lib/db";
 
 describe("Asset repositories (backgrounds, elements, characters)", () => {
@@ -117,6 +126,74 @@ describe("Asset repositories (backgrounds, elements, characters)", () => {
 
       expect(deleteCharacter(db, ch.id)).toBe(true);
       expect(listCharactersByProject(db, project.id)).toHaveLength(0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("supports character variations CRUD, cascade deletes, and scene variation maps", () => {
+    const db = openDatabase(":memory:");
+    try {
+      const project = createProject(db, { title: "변주 테스트", mode: "manga" });
+      const ch = createCharacter(db, {
+        projectId: project.id,
+        name: "하린",
+        promptFragments: "1girl, black bob hair, school blazer",
+      });
+
+      const v1 = createCharacterVariation(db, {
+        projectId: project.id,
+        characterId: ch.id,
+        name: "카페 사복",
+        category: "outfit",
+        brief: "크림색 니트 가디건",
+      });
+      const v2 = createCharacterVariation(db, {
+        projectId: project.id,
+        characterId: ch.id,
+        name: "로우 포니테일",
+        category: "hairstyle",
+        brief: "머리를 낮게 묶은 스타일",
+      });
+
+      expect(listVariationsByCharacter(db, ch.id)).toHaveLength(2);
+      expect(getCharacterById(db, ch.id)?.variations).toHaveLength(2);
+      expect(listCharactersByProject(db, project.id)[0]?.variations).toHaveLength(2);
+
+      const updatedVar = updateCharacterVariation(db, v1.id, {
+        promptFragments: "1girl, black bob hair, cream knit sweater",
+        sheetMediaId: null,
+      });
+      expect(updatedVar?.promptFragments).toContain("cream knit sweater");
+
+      // Scene variation mappings on illustrations and manga panels
+      const ill = createIllustration(db, {
+        projectId: project.id,
+        title: "카페 일러스트",
+        characterIds: [ch.id],
+        characterVariations: { [ch.id]: v1.id },
+      });
+      expect(getIllustrationById(db, ill.id)?.characterVariations).toEqual({
+        [ch.id]: v1.id,
+      });
+
+      const page = createMangaPage(db, {
+        projectId: project.id,
+        title: "1p",
+        layoutTemplate: "3-vertical-webtoon",
+      });
+      const updatedPanel = updateMangaPanel(db, page.panels[0]!.id, {
+        characterIds: [ch.id],
+        characterVariations: { [ch.id]: v2.id },
+      });
+      expect(updatedPanel?.characterVariations).toEqual({ [ch.id]: v2.id });
+
+      expect(deleteCharacterVariation(db, v2.id)).toBe(true);
+      expect(getCharacterVariationById(db, v2.id)).toBeNull();
+
+      // Deleting character cascades remaining variations
+      expect(deleteCharacter(db, ch.id)).toBe(true);
+      expect(getCharacterVariationById(db, v1.id)).toBeNull();
     } finally {
       db.close();
     }

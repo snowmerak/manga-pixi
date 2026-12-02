@@ -57,6 +57,50 @@ function clampPrompt(raw: string): string {
 }
 
 /**
+ * Resolves selected character outfit/style variations onto character records for scene prompts and reference images.
+ */
+export function applyCharacterVariations(
+  characters: CharacterRecord[],
+  variationMap?: Record<string, string>,
+): CharacterRecord[] {
+  if (!variationMap || Object.keys(variationMap).length === 0) {
+    return characters;
+  }
+
+  return characters.map((ch) => {
+    const varId = variationMap[ch.id]?.trim();
+    if (!varId || !ch.variations?.length) {
+      return ch;
+    }
+    const matched = ch.variations.find((v) => v.id === varId);
+    if (!matched) {
+      return ch;
+    }
+
+    const varDetails = matched.detailedDescription.trim() || matched.brief.trim();
+    const mergedDescription = [
+      ch.detailedDescription.trim() || ch.brief.trim(),
+      varDetails
+        ? `[Variation: ${matched.name} (${matched.category})] ${varDetails}`
+        : `[Variation: ${matched.name} (${matched.category})]`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const mergedPromptFragments =
+      matched.promptFragments.trim() ||
+      [ch.promptFragments.trim(), matched.brief.trim()].filter(Boolean).join(", ");
+
+    return {
+      ...ch,
+      detailedDescription: mergedDescription,
+      promptFragments: mergedPromptFragments,
+      sheetMediaId: matched.sheetMediaId ?? ch.sheetMediaId,
+    };
+  });
+}
+
+/**
  * Deterministically picks up to 3 local reference media IDs (character sheets first,
  * then background, then props/wallpapers) and labels them for Tsubaki.3 `contextImages`.
  */
@@ -81,7 +125,13 @@ export function selectDefaultContextMediaIds(params: {
   };
 
   for (const ch of params.characters ?? []) {
-    pushIfNew(ch.sheetMediaId, `Character sheet of ${ch.name}`);
+    const matchedVar = ch.sheetMediaId
+      ? ch.variations?.find((v) => v.sheetMediaId === ch.sheetMediaId)
+      : undefined;
+    const label = matchedVar
+      ? `Character sheet of ${ch.name} (${matchedVar.name})`
+      : `Character sheet of ${ch.name}`;
+    pushIfNew(ch.sheetMediaId, label);
   }
   if (params.background) {
     pushIfNew(

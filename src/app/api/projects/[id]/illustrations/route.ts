@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 
-import { createIllustration, listIllustrationsByProject } from "@/lib/db";
+import {
+  createIllustration,
+  listIllustrationsByProject,
+  normalizeStringRecord,
+} from "@/lib/db";
 import { getDb } from "@/lib/db/server";
 import {
   apiErrorResponse,
@@ -13,6 +17,7 @@ interface CreateIllustrationBody {
   title?: unknown;
   backgroundId?: unknown;
   characterIds?: unknown;
+  characterVariations?: unknown;
   elementIds?: unknown;
   placementNotes?: unknown;
   contextMediaIds?: unknown;
@@ -61,6 +66,9 @@ export async function POST(
       characterIds: Array.isArray(body.characterIds)
         ? body.characterIds.filter((x): x is string => typeof x === "string")
         : [],
+      characterVariations: normalizeStringRecord(
+        body.characterVariations as Record<string, string> | undefined,
+      ),
       elementIds: Array.isArray(body.elementIds)
         ? body.elementIds.filter((x): x is string => typeof x === "string")
         : [],

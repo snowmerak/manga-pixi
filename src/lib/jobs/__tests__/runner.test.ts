@@ -7,12 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createBackground,
   createCharacter,
+  createCharacterVariation,
   createIllustration,
   createJob,
   createMangaPage,
   createProject,
   getBackgroundById,
   getCharacterById,
+  getCharacterVariationById,
   getIllustrationById,
   getJobById,
   getMangaPageById,
@@ -825,6 +827,213 @@ describe("GenerationJobRunner", () => {
       expect(capturedPayloads[3]?.loras).toEqual(expectedLoras);
       expect(capturedPayloads[4]?.style).toEqual(expectedStyle);
       expect(capturedPayloads[4]?.loras).toEqual(expectedLoras);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("runs character variation LLM expansion, PixAI variation sheet generation, and resolves variations in scenes", async () => {
+    const baseSheetAsset = mediaStore.saveBuffer({
+      buffer: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+      mimeType: "image/png",
+      source: "pixai",
+    });
+    db.prepare("UPDATE media_assets SET pixai_media_id = ? WHERE id = ?").run(
+      "pix-base-sheet",
+      baseSheetAsset.id,
+    );
+
+    const project = createProject(db, {
+      title: "변주 잡 테스트",
+      mode: "manga",
+      styleNotes: "clean anime lineart",
+    });
+    const character = createCharacter(db, {
+      projectId: project.id,
+      name: "서연",
+      promptFragments: "1girl, black bob hair, school uniform",
+      sheetMediaId: baseSheetAsset.id,
+    });
+    const variation = createCharacterVariation(db, {
+      projectId: project.id,
+      characterId: character.id,
+      name: "카페 사복",
+      category: "outfit",
+      brief: "베이지 니트와 청바지",
+    });
+
+    const llmFetch = vi
+      .fn<typeof fetch>()
+      // 1) llm-expand-character-variation
+      .mockResolvedValueOnce(
+        jsonResponse({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      detailedDescription: "베이지 니트를 입은 서연",
+                      promptFragments: "1girl, black bob hair, beige knit sweater, jeans",
+                      sheetPrompt: "Keep identity from Image 1, turnaround sheet, beige knit sweater",
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      )
+      // 2) llm-compile-illustration (using variation sheet)
+      .mockResolvedValueOnce(
+        jsonResponse({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      compiledPrompt: "Image 1 character wearing beige knit sweater in sunlit street",
+                      negativePrompt: "lowres",
+                      compositionSummary: "사복 서연 구도",
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      )
+      // 3) llm-plan-manga-page (passing characterVariations)
+      .mockResolvedValueOnce(
+        jsonResponse({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      panels: [
+                        {
+                          panelIndex: 0,
+                          sceneDescription: "카페 문을 여는 서연",
+                          cameraAngle: "medium shot",
+                          characterIds: [character.id],
+                          elementIds: [],
+                          dialogue: [],
+                          compiledPrompt: "Image 1 girl in beige knit sweater opening cafe door",
+                          negativePrompt: "lowres",
+                        },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      );
+
+    let variationPixaiPayload: Record<string, unknown> | null = null;
+    const pixaiFetch = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      variationPixaiPayload = init?.body
+        ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+        : null;
+      return jsonResponse({
+        id: "pix-var-sheet-task",
+        status: "completed",
+        createdAt: "2026-12-02T00:00:00.000Z",
+        updatedAt: "2026-12-02T00:00:01.000Z",
+        outputs: {
+          mediaIds: ["pix-var-sheet-media"],
+          mediaUrls: ["https://images-ng.pixai.art/images/orig/var-sheet.png"],
+        },
+      });
+    });
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(
+      async () =>
+        new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        }),
+    );
+
+    try {
+      const runner = new GenerationJobRunner({
+        db,
+        mediaStore,
+        llmService: new LlmService(db, llmFetch),
+        pixaiClientFactory: () =>
+          new PixaiClient({ apiKey: "test-pixai", fetch: pixaiFetch }),
+      });
+
+      const expandVarJob = runner.enqueue({
+        kind: "llm-expand-character-variation",
+        projectId: project.id,
+        characterId: character.id,
+        variationId: variation.id,
+      });
+      await runner.waitForIdle();
+      expect(getJobById(db, expandVarJob.id)?.status).toBe("completed");
+      expect(getCharacterVariationById(db, variation.id)?.promptFragments).toContain(
+        "beige knit sweater",
+      );
+
+      const genVarJob = runner.enqueue({
+        kind: "pixai-generate-character-variation",
+        projectId: project.id,
+        characterId: character.id,
+        variationId: variation.id,
+      });
+      await runner.waitForIdle();
+      expect(getJobById(db, genVarJob.id)?.status).toBe("completed");
+      expect((variationPixaiPayload as Record<string, unknown> | null)?.contextImages).toEqual([
+        "pix-base-sheet",
+      ]);
+      expect(String((variationPixaiPayload as Record<string, unknown> | null)?.prompt)).toContain(
+        "Image 1",
+      );
+
+      const savedVarSheetId = getCharacterVariationById(db, variation.id)?.sheetMediaId;
+      expect(savedVarSheetId).toBeTruthy();
+
+      const ill = createIllustration(db, {
+        projectId: project.id,
+        title: "카페 가는 길",
+        characterIds: [character.id],
+        characterVariations: { [character.id]: variation.id },
+      });
+      const compileIllJob = runner.enqueue({
+        kind: "llm-compile-illustration",
+        projectId: project.id,
+        illustrationId: ill.id,
+      });
+      await runner.waitForIdle();
+      expect(getJobById(db, compileIllJob.id)?.status).toBe("completed");
+      expect(getIllustrationById(db, ill.id)?.contextMediaIds).toEqual([savedVarSheetId]);
+
+      const page = createMangaPage(db, {
+        projectId: project.id,
+        title: "1p",
+        layoutTemplate: "3-vertical-webtoon",
+      });
+      const planPageJob = runner.enqueue({
+        kind: "llm-plan-manga-page",
+        projectId: project.id,
+        pageId: page.id,
+        plotBrief: "서연이 카페에 도착한다",
+        characterIds: [character.id],
+        characterVariations: { [character.id]: variation.id },
+      });
+      await runner.waitForIdle();
+      expect(getJobById(db, planPageJob.id)?.status).toBe("completed");
+      const plannedPanel = getMangaPageById(db, page.id)?.panels[0];
+      expect(plannedPanel?.characterVariations).toEqual({
+        [character.id]: variation.id,
+      });
+      expect(plannedPanel?.contextMediaIds).toEqual([savedVarSheetId]);
     } finally {
       globalThis.fetch = originalFetch;
     }

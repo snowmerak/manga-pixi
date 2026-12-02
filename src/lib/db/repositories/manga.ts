@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
+import { normalizeStringRecord, parseStringRecord } from "../character-variations";
 import {
   MANGA_LAYOUT_TEMPLATES,
   type MangaLayoutTemplateId,
@@ -35,6 +36,7 @@ export interface MangaPanelRow {
   panel_index: number;
   background_id: string | null;
   character_ids_json: string;
+  character_variations_json: string;
   element_ids_json: string;
   scene_description: string;
   camera_angle: string;
@@ -57,6 +59,7 @@ export interface MangaPanelRecord {
   panelIndex: number;
   backgroundId: string | null;
   characterIds: string[];
+  characterVariations: Record<string, string>;
   elementIds: string[];
   sceneDescription: string;
   cameraAngle: string;
@@ -108,6 +111,7 @@ export interface CreateMangaPanelInput {
   panelIndex?: number;
   backgroundId?: string | null;
   characterIds?: string[];
+  characterVariations?: Record<string, string>;
   elementIds?: string[];
   sceneDescription?: string;
   cameraAngle?: string;
@@ -122,6 +126,7 @@ export interface UpdateMangaPanelInput {
   panelIndex?: number;
   backgroundId?: string | null;
   characterIds?: string[];
+  characterVariations?: Record<string, string>;
   elementIds?: string[];
   sceneDescription?: string;
   cameraAngle?: string;
@@ -199,6 +204,7 @@ function mapPanelRow(row: MangaPanelRow): MangaPanelRecord {
     panelIndex: row.panel_index,
     backgroundId: row.background_id,
     characterIds: parseStringArray(row.character_ids_json),
+    characterVariations: parseStringRecord(row.character_variations_json),
     elementIds: parseStringArray(row.element_ids_json),
     sceneDescription: row.scene_description,
     cameraAngle: row.camera_angle,
@@ -420,17 +426,18 @@ export function createMangaPanel(
 
   db.prepare(
     `INSERT INTO manga_panels (
-      id, page_id, panel_index, background_id, character_ids_json, element_ids_json,
-      scene_description, camera_angle, dialogue_json, context_media_ids_json,
+      id, page_id, panel_index, background_id, character_ids_json, character_variations_json,
+      element_ids_json, scene_description, camera_angle, dialogue_json, context_media_ids_json,
       compiled_prompt, negative_prompt, aspect_ratio, result_media_id, edited_media_id,
       pixai_task_id, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     input.pageId,
     panelIndex,
     input.backgroundId ?? null,
     JSON.stringify(input.characterIds ?? []),
+    JSON.stringify(normalizeStringRecord(input.characterVariations)),
     JSON.stringify(input.elementIds ?? []),
     input.sceneDescription?.trim() ?? "",
     input.cameraAngle?.trim() ?? "",
@@ -464,9 +471,9 @@ export function updateMangaPanel(
   const now = new Date().toISOString();
   db.prepare(
     `UPDATE manga_panels
-     SET panel_index = ?, background_id = ?, character_ids_json = ?, element_ids_json = ?,
-         scene_description = ?, camera_angle = ?, dialogue_json = ?, context_media_ids_json = ?,
-         compiled_prompt = ?, negative_prompt = ?, aspect_ratio = ?,
+     SET panel_index = ?, background_id = ?, character_ids_json = ?, character_variations_json = ?,
+         element_ids_json = ?, scene_description = ?, camera_angle = ?, dialogue_json = ?,
+         context_media_ids_json = ?, compiled_prompt = ?, negative_prompt = ?, aspect_ratio = ?,
          result_media_id = ?, edited_media_id = ?, pixai_task_id = ?, status = ?, updated_at = ?
      WHERE id = ?`,
   ).run(
@@ -474,6 +481,11 @@ export function updateMangaPanel(
     patch.backgroundId !== undefined ? patch.backgroundId : existing.backgroundId,
     JSON.stringify(
       patch.characterIds !== undefined ? patch.characterIds : existing.characterIds,
+    ),
+    JSON.stringify(
+      patch.characterVariations !== undefined
+        ? normalizeStringRecord(patch.characterVariations)
+        : existing.characterVariations,
     ),
     JSON.stringify(
       patch.elementIds !== undefined ? patch.elementIds : existing.elementIds,

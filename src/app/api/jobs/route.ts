@@ -39,6 +39,19 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+function optionalStringRecord(value: unknown): Record<string, string> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof k === "string" && k.trim() && typeof v === "string" && v.trim()) {
+      out[k.trim()] = v.trim();
+    }
+  }
+  return out;
+}
+
 function parseEnqueueInput(raw: Record<string, unknown>): EnqueueJobInput {
   switch (raw.kind) {
     case "llm-expand-background":
@@ -73,6 +86,42 @@ function parseEnqueueInput(raw: Record<string, unknown>): EnqueueJobInput {
         model: optionalString(raw.model),
         brief: optionalString(raw.brief),
         useSheetImage: raw.useSheetImage === true,
+      };
+
+    case "llm-expand-character-variation":
+      return {
+        kind: "llm-expand-character-variation",
+        projectId: requireString(raw.projectId, "projectId"),
+        characterId: requireString(raw.characterId, "characterId"),
+        variationId: requireString(raw.variationId, "variationId"),
+        brief: optionalString(raw.brief),
+        useBaseSheetImage: raw.useBaseSheetImage !== false,
+        providerId: optionalString(raw.providerId),
+        model: optionalString(raw.model),
+      };
+
+    case "pixai-generate-character-variation":
+      return {
+        kind: "pixai-generate-character-variation",
+        projectId: requireString(raw.projectId, "projectId"),
+        characterId: requireString(raw.characterId, "characterId"),
+        variationId: requireString(raw.variationId, "variationId"),
+        promptOverride: optionalString(raw.promptOverride),
+        negativePrompt: optionalString(raw.negativePrompt),
+        aspectRatio: isOneOf<PixaiAspectRatio>(raw.aspectRatio, PIXAI_ASPECT_RATIOS)
+          ? raw.aspectRatio
+          : undefined,
+        useBaseSheetReference:
+          typeof raw.useBaseSheetReference === "boolean"
+            ? raw.useBaseSheetReference
+            : undefined,
+        useProjectStyleReference:
+          typeof raw.useProjectStyleReference === "boolean"
+            ? raw.useProjectStyleReference
+            : undefined,
+        mode: isOneOf<PixaiInferenceMode>(raw.mode, PIXAI_INFERENCE_MODES)
+          ? raw.mode
+          : undefined,
       };
 
     case "pixai-generate-asset": {
@@ -147,6 +196,7 @@ function parseEnqueueInput(raw: Record<string, unknown>): EnqueueJobInput {
         characterIds: Array.isArray(raw.characterIds)
           ? raw.characterIds.filter((x): x is string => typeof x === "string")
           : undefined,
+        characterVariations: optionalStringRecord(raw.characterVariations),
         elementIds: Array.isArray(raw.elementIds)
           ? raw.elementIds.filter((x): x is string => typeof x === "string")
           : undefined,

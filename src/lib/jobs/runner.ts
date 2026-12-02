@@ -7,6 +7,7 @@ import {
   createJob,
   getBackgroundById,
   getCharacterById,
+  getCharacterVariationById,
   getElementById,
   getIllustrationById,
   getMangaPageById,
@@ -16,6 +17,7 @@ import {
   listActiveJobs,
   updateBackground,
   updateCharacter,
+  updateCharacterVariation,
   updateElement,
   updateIllustration,
   updateJob,
@@ -23,6 +25,7 @@ import {
   type BackgroundElementRecord,
   type BackgroundRecord,
   type CharacterRecord,
+  type CharacterVariationRecord,
   type GenerationJobRecord,
   type IllustrationRecord,
   type MangaPageRecord,
@@ -46,13 +49,16 @@ import {
 } from "@/lib/pixai";
 import type { LocalMediaStore } from "@/lib/storage";
 import {
+  applyCharacterVariations,
   buildBackgroundReferencePrompt,
   buildCharacterSheetPrompt,
+  buildCharacterVariationSheetPrompt,
   buildElementReferencePrompt,
   compileIllustrationPrompt,
   compileMangaPanelPrompt,
   expandBackgroundDescription,
   expandCharacterDescription,
+  expandCharacterVariation,
   extractBackgroundElements,
   planMangaPage,
   selectDefaultContextMediaIds,
@@ -167,6 +173,27 @@ export class GenerationJobRunner {
     return ch;
   }
 
+  private requireCharacterVariation(
+    projectId: string,
+    charId: string,
+    variationId: string,
+  ): { character: CharacterRecord; variation: CharacterVariationRecord } {
+    const character = this.requireCharacter(projectId, charId);
+    const variation = getCharacterVariationById(this.db, variationId);
+    if (
+      !variation ||
+      variation.projectId !== projectId ||
+      variation.characterId !== charId
+    ) {
+      throw new JobValidationError(
+        `Character variation "${variationId}" not found.`,
+        "NOT_FOUND",
+        404,
+      );
+    }
+    return { character, variation };
+  }
+
   private requireIllustration(
     projectId: string,
     illustrationId: string,
@@ -265,10 +292,16 @@ export class GenerationJobRunner {
   ): string[] {
     return mediaIds.map((mediaId, idx) => {
       const ch = assets.characters.find(
-        (c) => c.sheetMediaId === mediaId || c.extraMediaIds.includes(mediaId),
+        (c) =>
+          c.sheetMediaId === mediaId ||
+          c.extraMediaIds.includes(mediaId) ||
+          c.variations.some((v) => v.sheetMediaId === mediaId),
       );
       if (ch) {
-        return `Image ${idx + 1}: Character reference of ${ch.name}`;
+        const matchedVar = ch.variations.find((v) => v.sheetMediaId === mediaId);
+        return matchedVar
+          ? `Image ${idx + 1}: Character sheet of ${ch.name} (${matchedVar.name})`
+          : `Image ${idx + 1}: Character reference of ${ch.name}`;
       }
       if (assets.background?.referenceMediaId === mediaId) {
         return `Image ${idx + 1}: Background environment reference of ${assets.background.name}`;
@@ -316,6 +349,34 @@ export class GenerationJobRunner {
           title: `인물 상세 서술 · ${ch.name}`,
           targetType: "character",
           targetId: ch.id,
+        };
+      }
+      case "llm-expand-character-variation": {
+        this.requireProject(input.projectId);
+        const { character, variation } = this.requireCharacterVariation(
+          input.projectId,
+          input.characterId,
+          input.variationId,
+        );
+        return {
+          projectId: input.projectId,
+          title: `인물 변주 서술 · ${character.name} (${variation.name})`,
+          targetType: "character-variation",
+          targetId: variation.id,
+        };
+      }
+      case "pixai-generate-character-variation": {
+        this.requireProject(input.projectId);
+        const { character, variation } = this.requireCharacterVariation(
+          input.projectId,
+          input.characterId,
+          input.variationId,
+        );
+        return {
+          projectId: input.projectId,
+          title: `PixAI 변주 시트 · ${character.name} (${variation.name})`,
+          targetType: "character-variation",
+          targetId: variation.id,
         };
       }
       case "pixai-generate-asset": {
@@ -514,6 +575,7 @@ export class GenerationJobRunner {
       if (
         job.externalTaskId &&
         (job.kind === "pixai-generate-asset" ||
+          job.kind === "pixai-generate-character-variation" ||
           job.kind === "pixai-quick-image" ||
           job.kind === "pixai-generate-illustration" ||
           job.kind === "pixai-generate-panel" ||
@@ -554,6 +616,12 @@ export class GenerationJobRunner {
         break;
       case "llm-expand-character":
         await this.runExpandCharacter(jobId, input);
+        break;
+      case "llm-expand-character-variation":
+        await this.runExpandCharacterVariation(jobId, input);
+        break;
+      case "pixai-generate-character-variation":
+        await this.runPixaiCharacterVariation(jobId, input);
         break;
       case "pixai-generate-asset":
         await this.runPixaiAsset(jobId, input);
@@ -724,18 +792,76 @@ export class GenerationJobRunner {
     });
   }
 
+  private async runExpandCharacterVariation(
+    jobId: string,
+    input: Extract<EnqueueJobInput, { kind: "llm-expand-character-variation" }>,
+  ): Promise<void> {
+    const project = this.requireProject(input.projectId);
+    const { character, variation } = this.requireCharacterVariation(
+      input.projectId,
+      input.characterId,
+      input.variationId,
+    );
+    const brief = input.brief?.trim() || variation.brief || variation.name;
+    const baseSheetImage =
+      input.useBaseSheetImage !== false
+        ? this.readLocalImagePart(character.sheetMediaId)
+        : undefined;
+    const variationImage = this.readLocalImagePart(variation.sheetMediaId);
+
+    updateJob(this.db, jobId, {
+      stage: `LLM 변주 서술 생성 중 · ${variation.name}`,
+    });
+
+    const expanded = await expandCharacterVariation(this.llmService, {
+      project,
+      character,
+      name: variation.name,
+      category: variation.category,
+      brief,
+      existingDescription: variation.detailedDescription || undefined,
+      baseSheetImage,
+      variationImage,
+      providerId: input.providerId,
+      model: input.model,
+    });
+
+    updateCharacterVariation(this.db, variation.id, {
+      brief,
+      detailedDescription: expanded.detailedDescription,
+      promptFragments: expanded.promptFragments,
+    });
+
+    updateJob(this.db, jobId, {
+      status: "completed",
+      stage: "완료",
+      result: {
+        summary: `${character.name} (${variation.name}) 변주 서술 및 시트 프롬프트 생성 완료`,
+        sheetPrompt: expanded.sheetPrompt,
+      },
+    });
+  }
+
   private async runCompileIllustration(
     jobId: string,
     input: Extract<EnqueueJobInput, { kind: "llm-compile-illustration" }>,
   ): Promise<void> {
     const project = this.requireProject(input.projectId);
     const ill = this.requireIllustration(input.projectId, input.illustrationId);
-    const assets = this.resolveAssetsByIds(
+    const rawAssets = this.resolveAssetsByIds(
       project.id,
       ill.backgroundId,
       ill.characterIds,
       ill.elementIds,
     );
+    const variedCharacters = applyCharacterVariations(
+      rawAssets.characters,
+      ill.characterVariations,
+    );
+    const assets = {
+      ...rawAssets,
+      characters: variedCharacters,
+    };
 
     const contextMediaIds =
       ill.contextMediaIds.length > 0
@@ -788,12 +914,20 @@ export class GenerationJobRunner {
 
     const allBg = input.backgroundId ? getBackgroundById(this.db, input.backgroundId) : null;
     const background = allBg && allBg.projectId === project.id ? allBg : null;
-    const assets = this.resolveAssetsByIds(
+    const rawAssets = this.resolveAssetsByIds(
       project.id,
       background?.id ?? null,
       input.characterIds ?? [],
       input.elementIds ?? [],
     );
+    const variedCharacters = applyCharacterVariations(
+      rawAssets.characters,
+      input.characterVariations,
+    );
+    const assets = {
+      ...rawAssets,
+      characters: variedCharacters,
+    };
 
     updateJob(this.db, jobId, {
       stage: `LLM ${page.panels.length}컷 스토리보드 구성 중`,
@@ -817,13 +951,29 @@ export class GenerationJobRunner {
       const planPanel = planned.panels[i];
       if (!planPanel) continue;
 
-      const panelAssets = this.resolveAssetsByIds(
+      const rawPanelAssets = this.resolveAssetsByIds(
         project.id,
         assets.background?.id ?? null,
         planPanel.characterIds,
         planPanel.elementIds,
       );
+      const panelAssets = {
+        ...rawPanelAssets,
+        characters: applyCharacterVariations(
+          rawPanelAssets.characters,
+          input.characterVariations,
+        ),
+      };
       const autoContext = selectDefaultContextMediaIds(panelAssets).mediaIds;
+      const panelVarMap: Record<string, string> = {};
+      if (input.characterVariations) {
+        for (const cid of planPanel.characterIds) {
+          const vid = input.characterVariations[cid]?.trim();
+          if (vid) {
+            panelVarMap[cid] = vid;
+          }
+        }
+      }
 
       const bubbles: SpeechBubble[] = planPanel.dialogue.map((d, bIdx) => ({
         id: crypto.randomUUID(),
@@ -837,6 +987,7 @@ export class GenerationJobRunner {
       updateMangaPanel(this.db, targetPanel.id, {
         backgroundId: assets.background?.id ?? null,
         characterIds: planPanel.characterIds,
+        characterVariations: panelVarMap,
         elementIds: planPanel.elementIds,
         sceneDescription: planPanel.sceneDescription,
         cameraAngle: planPanel.cameraAngle,
@@ -864,12 +1015,19 @@ export class GenerationJobRunner {
     const project = this.requireProject(input.projectId);
     const page = this.requireMangaPage(input.projectId, input.pageId);
     const panel = this.requireMangaPanel(input.projectId, input.pageId, input.panelId);
-    const assets = this.resolveAssetsByIds(
+    const rawAssets = this.resolveAssetsByIds(
       project.id,
       panel.backgroundId,
       panel.characterIds,
       panel.elementIds,
     );
+    const assets = {
+      ...rawAssets,
+      characters: applyCharacterVariations(
+        rawAssets.characters,
+        panel.characterVariations,
+      ),
+    };
 
     const contextMediaIds =
       panel.contextMediaIds.length > 0
@@ -1083,6 +1241,71 @@ export class GenerationJobRunner {
       loras: project.pixaiLoras,
       targetType: input.targetType,
       targetId: input.targetId,
+    });
+  }
+
+  private async runPixaiCharacterVariation(
+    jobId: string,
+    input: Extract<EnqueueJobInput, { kind: "pixai-generate-character-variation" }>,
+  ): Promise<void> {
+    const project = this.requireProject(input.projectId);
+    const { character, variation } = this.requireCharacterVariation(
+      input.projectId,
+      input.characterId,
+      input.variationId,
+    );
+    const modelVersionId = project.pixaiModelVersionId || PIXAI_MODELS.TSUBAKI_3;
+    const isTsubaki3 = modelVersionId === PIXAI_MODELS.TSUBAKI_3;
+
+    const useBaseSheet =
+      isTsubaki3 &&
+      input.useBaseSheetReference !== false &&
+      Boolean(character.sheetMediaId);
+    const styleRefId = project.styleReferenceMediaId?.trim() || "";
+    const useProjectStyleRef =
+      !useBaseSheet &&
+      isTsubaki3 &&
+      Boolean(styleRefId) &&
+      input.useProjectStyleReference !== false &&
+      styleRefId !== variation.sheetMediaId;
+
+    const contextMediaIds = useBaseSheet && character.sheetMediaId
+      ? [character.sheetMediaId]
+      : useProjectStyleRef
+        ? [styleRefId]
+        : [];
+
+    const autoPrompt = buildCharacterVariationSheetPrompt({
+      project,
+      character,
+      variation,
+      hasBaseSheetReference: useBaseSheet,
+    });
+
+    let promptUsed = input.promptOverride?.trim() || autoPrompt;
+    if (!promptUsed) {
+      throw new JobValidationError("Prompt cannot be empty.");
+    }
+
+    if (useBaseSheet && !/Image\s*1/i.test(promptUsed)) {
+      promptUsed = `Keep the exact same character identity, face, eyes, art style, lineart weight, and head-to-body proportions from Image 1, changing ONLY the outfit and styling as specified: ${promptUsed}`;
+    } else if (useProjectStyleRef) {
+      promptUsed = `Adopt ONLY the exact art style, lineart weight, shading technique, eye rendering style, and head-to-body proportions of Image 1; do NOT copy Image 1's character hair, face, pose, or outfit. Draw a completely different character: ${promptUsed}`;
+    }
+
+    await this.runAndPollPixaiCreate(jobId, {
+      modelVersionId,
+      prompt: promptUsed,
+      negativePrompt:
+        input.negativePrompt?.trim() ||
+        "lowres, worst quality, low quality, bad anatomy, watermark, signature",
+      aspectRatio: input.aspectRatio ?? "16:9",
+      contextMediaIds,
+      mode: input.mode,
+      style: project.pixaiStyle,
+      loras: project.pixaiLoras,
+      targetType: "character-variation",
+      targetId: variation.id,
     });
   }
 
@@ -1303,6 +1526,9 @@ export class GenerationJobRunner {
           break;
         case "character-sheet":
           updateCharacter(this.db, targetId, { sheetMediaId: asset.id });
+          break;
+        case "character-variation":
+          updateCharacterVariation(this.db, targetId, { sheetMediaId: asset.id });
           break;
         case "character-extra":
           addCharacterExtraMedia(this.db, targetId, asset.id);

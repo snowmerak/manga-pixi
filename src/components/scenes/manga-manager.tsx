@@ -68,6 +68,9 @@ export function MangaManager({
   const [planCharIds, setPlanCharIds] = useState<string[]>(
     characters.map((c) => c.id),
   );
+  const [planCharVariations, setPlanCharVariations] = useState<
+    Record<string, string>
+  >({});
 
   const activePage =
     pages.find((p) => p.id === selectedPageId) ?? pages[0] ?? null;
@@ -128,6 +131,7 @@ export function MangaManager({
       plotBrief: plotBrief.trim(),
       backgroundId: planBgId || undefined,
       characterIds: planCharIds,
+      characterVariations: planCharVariations,
       elementIds: elements
         .filter((e) => !planBgId || e.backgroundId === planBgId)
         .map((e) => e.id),
@@ -325,6 +329,46 @@ export function MangaManager({
                 </div>
               </div>
 
+              {planCharIds.some((cid) => {
+                const ch = characters.find((c) => c.id === cid);
+                return Boolean(ch && ch.variations?.length > 0);
+              }) ? (
+                <div className="flex flex-wrap items-center gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+                  <span className="font-medium text-zinc-500">
+                    기획 적용 변주:
+                  </span>
+                  {planCharIds.map((cid) => {
+                    const ch = characters.find((c) => c.id === cid);
+                    if (!ch || !ch.variations?.length) return null;
+                    return (
+                      <label key={cid} className="flex items-center gap-1.5">
+                        <span>{ch.name}</span>
+                        <select
+                          value={planCharVariations[cid] ?? ""}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setPlanCharVariations((prev) => {
+                              const next = { ...prev };
+                              if (val) next[cid] = val;
+                              else delete next[cid];
+                              return next;
+                            });
+                          }}
+                          className="rounded border border-zinc-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-950"
+                        >
+                          <option value="">기본</option>
+                          {ch.variations.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : null}
+
               <div className="flex flex-col gap-2 sm:flex-row">
                 <textarea
                   rows={2}
@@ -408,6 +452,9 @@ function PanelEditorCard({
   const [cameraAngle, setCameraAngle] = useState(panel.cameraAngle);
   const [backgroundId, setBackgroundId] = useState(panel.backgroundId ?? "");
   const [characterIds, setCharacterIds] = useState<string[]>(panel.characterIds);
+  const [characterVariations, setCharacterVariations] = useState<
+    Record<string, string>
+  >(panel.characterVariations);
   const [compiledPrompt, setCompiledPrompt] = useState(panel.compiledPrompt);
   const [negativePrompt, setNegativePrompt] = useState(panel.negativePrompt);
   const [aspectRatio, setAspectRatio] = useState<PixaiAspectRatio>(
@@ -434,6 +481,7 @@ function PanelEditorCard({
         body: JSON.stringify({
           backgroundId: backgroundId || null,
           characterIds,
+          characterVariations,
           sceneDescription,
           cameraAngle,
           dialogue,
@@ -644,6 +692,44 @@ function PanelEditorCard({
           </span>
         ) : null}
       </div>
+
+      {characterIds.some((cid) => {
+        const ch = characters.find((c) => c.id === cid);
+        return Boolean(ch && ch.variations?.length > 0);
+      }) ? (
+        <div className="flex flex-wrap items-center gap-2 rounded border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[11px] dark:border-zinc-800 dark:bg-zinc-900">
+          <span className="text-zinc-500">컷 변주:</span>
+          {characterIds.map((cid) => {
+            const ch = characters.find((c) => c.id === cid);
+            if (!ch || !ch.variations?.length) return null;
+            return (
+              <label key={cid} className="flex items-center gap-1">
+                <span>{ch.name}</span>
+                <select
+                  value={characterVariations[cid] ?? ""}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCharacterVariations((prev) => {
+                      const next = { ...prev };
+                      if (val) next[cid] = val;
+                      else delete next[cid];
+                      return next;
+                    });
+                  }}
+                  className="rounded border border-zinc-300 bg-white px-1.5 py-0.5 text-[11px] dark:border-zinc-700 dark:bg-zinc-950"
+                >
+                  <option value="">기본</option>
+                  {ch.variations.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            );
+          })}
+        </div>
+      ) : null}
 
       <textarea
         rows={2}

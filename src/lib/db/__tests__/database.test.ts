@@ -182,12 +182,12 @@ describe("SQLite database & repositories", () => {
     }
   });
 
-  it("persists pixaiStyle, pixaiLoras, and styleReferenceMediaId on schema v3", () => {
+  it("persists pixaiStyle, pixaiLoras, and styleReferenceMediaId on schema v4", () => {
     const db = openDatabase(":memory:");
     try {
       const ver = db.prepare("PRAGMA user_version").get() as { user_version: number };
-      expect(ver.user_version).toBe(3);
-      expect(SCHEMA_VERSION).toBe(3);
+      expect(ver.user_version).toBe(4);
+      expect(SCHEMA_VERSION).toBe(4);
 
       const anchor = insertMediaAsset(db, {
         id: "anchor-1",

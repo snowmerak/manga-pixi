@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 
-import { deleteMangaPanel, updateMangaPanel, type SpeechBubble } from "@/lib/db";
+import {
+  deleteMangaPanel,
+  normalizeStringRecord,
+  updateMangaPanel,
+  type SpeechBubble,
+} from "@/lib/db";
 import { getDb } from "@/lib/db/server";
 import { apiErrorResponse, parseJsonBody } from "../../../../../../_lib/http";
 import { requireMangaPanel, requireProject } from "../../../../_lib/guards";
@@ -9,6 +14,7 @@ interface UpdatePanelBody {
   panelIndex?: unknown;
   backgroundId?: unknown;
   characterIds?: unknown;
+  characterVariations?: unknown;
   elementIds?: unknown;
   sceneDescription?: unknown;
   cameraAngle?: unknown;
@@ -46,6 +52,15 @@ export async function PATCH(
         ? {
             characterIds: body.characterIds.filter(
               (x): x is string => typeof x === "string",
+            ),
+          }
+        : {}),
+      ...(body.characterVariations &&
+      typeof body.characterVariations === "object" &&
+      !Array.isArray(body.characterVariations)
+        ? {
+            characterVariations: normalizeStringRecord(
+              body.characterVariations as Record<string, string>,
             ),
           }
         : {}),

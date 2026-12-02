@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   getBackgroundById,
   getCharacterById,
+  getCharacterVariationById,
   getElementById,
   getIllustrationById,
   getMangaPageById,
@@ -11,6 +12,7 @@ import {
   type BackgroundElementRecord,
   type BackgroundRecord,
   type CharacterRecord,
+  type CharacterVariationRecord,
   type IllustrationRecord,
   type MangaPageRecord,
   type MangaPanelRecord,
@@ -66,6 +68,24 @@ export function requireCharacter(
     throw new HttpValidationError(`Character "${charId}" not found.`, "NOT_FOUND", 404);
   }
   return ch;
+}
+
+export function requireCharacterVariation(
+  db: DatabaseSync,
+  projectId: string,
+  charId: string,
+  varId: string,
+): CharacterVariationRecord {
+  requireCharacter(db, projectId, charId);
+  const v = getCharacterVariationById(db, varId);
+  if (!v || v.projectId !== projectId || v.characterId !== charId) {
+    throw new HttpValidationError(
+      `Character variation "${varId}" not found.`,
+      "NOT_FOUND",
+      404,
+    );
+  }
+  return v;
 }
 
 export function requireIllustration(

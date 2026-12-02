@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useJobs } from "@/components/jobs/jobs-provider";
 import type { CharacterRecord } from "@/lib/db/repositories/characters";
 import type { PixaiAspectRatio } from "@/lib/pixai/types";
+import { CharacterVariationsSection } from "./character-variations-section";
 import { uploadLocalMediaFile } from "./pixai-job-runner";
 
 interface CharactersManagerProps {
@@ -166,7 +167,8 @@ export function CharactersManager({
                         </div>
                         <div className="mt-0.5 font-mono text-[11px] text-zinc-500">
                           {ch.role ? `${ch.role} · ` : ""}
-                          {ch.sheetMediaId ? "시트 있음" : "시트 없음"} · 추가{" "}
+                          {ch.sheetMediaId ? "시트 있음" : "시트 없음"} · 변주{" "}
+                          {ch.variations?.length ?? 0} · 추가{" "}
                           {ch.extraMediaIds.length}
                         </div>
                       </button>
@@ -638,6 +640,14 @@ function CharacterEditor({
           </div>
         ) : null}
       </div>
+
+      <CharacterVariationsSection
+        projectId={projectId}
+        character={activeChar}
+        selectedProviderId={selectedProviderId}
+        selectedModel={selectedModel}
+        onRefresh={onRefresh}
+      />
     </div>
   );
 }

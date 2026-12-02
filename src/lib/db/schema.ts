@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import type { LlmModelInfo } from "@/lib/llm/types";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const DEFAULT_GEMINI_MODELS: LlmModelInfo[] = [
   { id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash" },
@@ -215,6 +215,28 @@ ALTER TABLE projects ADD COLUMN pixai_loras_json TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE projects ADD COLUMN style_reference_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL;
 `;
 
+const MIGRATION_V4_SQL = `
+CREATE TABLE IF NOT EXISTS character_variations (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  character_id TEXT NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'outfit' CHECK (category IN ('outfit', 'hairstyle', 'accessory', 'mood', 'other')),
+  brief TEXT NOT NULL DEFAULT '',
+  detailed_description TEXT NOT NULL DEFAULT '',
+  prompt_fragments TEXT NOT NULL DEFAULT '',
+  sheet_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_character_variations_character ON character_variations(character_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_character_variations_project ON character_variations(project_id);
+
+ALTER TABLE illustrations ADD COLUMN character_variations_json TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE manga_panels ADD COLUMN character_variations_json TEXT NOT NULL DEFAULT '{}';
+`;
+
 function refreshDefaultGeminiSeedIfNeeded(db: DatabaseSync): void {
   const row = db
     .prepare("SELECT models_json FROM llm_providers WHERE id = ?")
@@ -284,6 +306,19 @@ export function runMigrations(db: DatabaseSync): void {
     db.exec("BEGIN;");
     try {
       db.exec(MIGRATION_V3_SQL);
+      db.exec("PRAGMA user_version = 3;");
+      db.exec("COMMIT;");
+      version = 3;
+    } catch (error) {
+      db.exec("ROLLBACK;");
+      throw error;
+    }
+  }
+
+  if (version < 4) {
+    db.exec("BEGIN;");
+    try {
+      db.exec(MIGRATION_V4_SQL);
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec("COMMIT;");
     } catch (error) {

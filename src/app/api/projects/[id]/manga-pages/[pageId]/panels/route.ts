@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 
-import { createMangaPanel, type SpeechBubble } from "@/lib/db";
+import {
+  createMangaPanel,
+  normalizeStringRecord,
+  type SpeechBubble,
+} from "@/lib/db";
 import { getDb } from "@/lib/db/server";
 import { apiErrorResponse, parseJsonBody } from "../../../../../_lib/http";
 import { requireMangaPage, requireProject } from "../../../_lib/guards";
@@ -9,6 +13,7 @@ interface CreatePanelBody {
   panelIndex?: unknown;
   backgroundId?: unknown;
   characterIds?: unknown;
+  characterVariations?: unknown;
   elementIds?: unknown;
   sceneDescription?: unknown;
   cameraAngle?: unknown;
@@ -43,6 +48,9 @@ export async function POST(
       characterIds: Array.isArray(body.characterIds)
         ? body.characterIds.filter((x): x is string => typeof x === "string")
         : [],
+      characterVariations: normalizeStringRecord(
+        body.characterVariations as Record<string, string> | undefined,
+      ),
       elementIds: Array.isArray(body.elementIds)
         ? body.elementIds.filter((x): x is string => typeof x === "string")
         : [],

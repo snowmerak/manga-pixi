@@ -1,9 +1,11 @@
 export {
   buildBackgroundReferencePrompt,
   buildCharacterSheetPrompt,
+  buildCharacterVariationSheetPrompt,
   buildElementReferencePrompt,
   expandBackgroundDescription,
   expandCharacterDescription,
+  expandCharacterVariation,
   extractBackgroundElements,
   parseJsonFromLlmText,
   type ExpandedBackgroundResult,
@@ -12,6 +14,7 @@ export {
   type SuggestedBackgroundElement,
 } from "./asset-ai";
 export {
+  applyCharacterVariations,
   compileIllustrationPrompt,
   compileMangaPanelPrompt,
   planMangaPage,

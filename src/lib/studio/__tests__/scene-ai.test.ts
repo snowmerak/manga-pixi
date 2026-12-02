@@ -10,6 +10,7 @@ import {
 } from "@/lib/db";
 import { LlmService } from "@/lib/llm";
 import {
+  applyCharacterVariations,
   compileIllustrationPrompt,
   compileMangaPanelPrompt,
   planMangaPage,
@@ -63,6 +64,21 @@ const SAMPLE_CHARS: CharacterRecord[] = [
     promptFragments: "1boy, short black hair, navy trench coat",
     sheetMediaId: "media-char-1",
     extraMediaIds: [],
+    variations: [
+      {
+        id: "var-haru-casual",
+        projectId: "proj-1",
+        characterId: "char-1",
+        name: "여름 반팔 티",
+        category: "outfit",
+        brief: "흰 반팔 티셔츠와 청바지",
+        detailedDescription: "더운 여름에 흰 반팔 티셔츠를 입은 모습",
+        promptFragments: "1boy, short black hair, white t-shirt, blue jeans",
+        sheetMediaId: "media-var-haru-casual",
+        createdAt: "2026-12-02T00:00:00.000Z",
+        updatedAt: "2026-12-02T00:00:00.000Z",
+      },
+    ],
     createdAt: "2026-12-02T00:00:00.000Z",
     updatedAt: "2026-12-02T00:00:00.000Z",
   },
@@ -76,6 +92,7 @@ const SAMPLE_CHARS: CharacterRecord[] = [
     promptFragments: "1girl, silver hair, white dress, yellow umbrella",
     sheetMediaId: "media-char-2",
     extraMediaIds: [],
+    variations: [],
     createdAt: "2026-12-02T00:00:00.000Z",
     updatedAt: "2026-12-02T00:00:00.000Z",
   },
@@ -284,6 +301,7 @@ describe("Studio Scene & Storyboard AI", () => {
         panelIndex: 1,
         backgroundId: "bg-1",
         characterIds: ["char-1", "char-2"],
+        characterVariations: {},
         elementIds: ["el-1"],
         sceneDescription: "하루가 뒤를 돌아 유나를 바라본다",
         cameraAngle: "over-the-shoulder medium shot",
@@ -325,5 +343,30 @@ describe("Studio Scene & Storyboard AI", () => {
       db.close();
       vi.unstubAllEnvs();
     }
+  });
+
+  it("applies selected character outfit/style variations into prompts and context media IDs", () => {
+    const varied = applyCharacterVariations(SAMPLE_CHARS, {
+      "char-1": "var-haru-casual",
+    });
+
+    expect(varied[0]?.promptFragments).toContain("white t-shirt, blue jeans");
+    expect(varied[0]?.detailedDescription).toContain("[Variation: 여름 반팔 티 (outfit)]");
+    expect(varied[0]?.sheetMediaId).toBe("media-var-haru-casual");
+    expect(varied[1]?.sheetMediaId).toBe("media-char-2");
+
+    const context = selectDefaultContextMediaIds({
+      characters: varied,
+      background: SAMPLE_BG,
+      maxCount: 3,
+    });
+    expect(context.mediaIds).toEqual([
+      "media-var-haru-casual",
+      "media-char-2",
+      "media-bg-1",
+    ]);
+    expect(context.descriptions[0]).toContain(
+      "Image 1: Character sheet of 하루 (여름 반팔 티)",
+    );
   });
 });

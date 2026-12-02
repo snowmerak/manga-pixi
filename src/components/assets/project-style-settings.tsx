@@ -135,6 +135,16 @@ function ProjectStyleSettingsForm({
         category: "캐릭터시트",
       });
     }
+    for (const v of ch.variations ?? []) {
+      if (v.sheetMediaId && !seenQuickIds.has(v.sheetMediaId)) {
+        seenQuickIds.add(v.sheetMediaId);
+        quickPickAssets.push({
+          mediaId: v.sheetMediaId,
+          label: `${ch.name} (${v.name})`,
+          category: "변주 시트",
+        });
+      }
+    }
   }
   for (const bg of backgrounds) {
     if (bg.referenceMediaId && !seenQuickIds.has(bg.referenceMediaId)) {

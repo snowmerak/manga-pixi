@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
+import { normalizeStringRecord, parseStringRecord } from "../character-variations";
+
 export const ILLUSTRATION_STATUSES = [
   "draft",
   "generating",
@@ -16,6 +18,7 @@ export interface IllustrationRow {
   title: string;
   background_id: string | null;
   character_ids_json: string;
+  character_variations_json: string;
   element_ids_json: string;
   placement_notes: string;
   context_media_ids_json: string;
@@ -35,6 +38,7 @@ export interface IllustrationRecord {
   title: string;
   backgroundId: string | null;
   characterIds: string[];
+  characterVariations: Record<string, string>;
   elementIds: string[];
   placementNotes: string;
   contextMediaIds: string[];
@@ -54,6 +58,7 @@ export interface CreateIllustrationInput {
   title: string;
   backgroundId?: string | null;
   characterIds?: string[];
+  characterVariations?: Record<string, string>;
   elementIds?: string[];
   placementNotes?: string;
   contextMediaIds?: string[];
@@ -66,6 +71,7 @@ export interface UpdateIllustrationInput {
   title?: string;
   backgroundId?: string | null;
   characterIds?: string[];
+  characterVariations?: Record<string, string>;
   elementIds?: string[];
   placementNotes?: string;
   contextMediaIds?: string[];
@@ -95,6 +101,7 @@ function mapIllustrationRow(row: IllustrationRow): IllustrationRecord {
     title: row.title,
     backgroundId: row.background_id,
     characterIds: parseStringArray(row.character_ids_json),
+    characterVariations: parseStringRecord(row.character_variations_json),
     elementIds: parseStringArray(row.element_ids_json),
     placementNotes: row.placement_notes,
     contextMediaIds: parseStringArray(row.context_media_ids_json),
@@ -140,16 +147,17 @@ export function createIllustration(
 
   db.prepare(
     `INSERT INTO illustrations (
-      id, project_id, title, background_id, character_ids_json, element_ids_json,
-      placement_notes, context_media_ids_json, compiled_prompt, negative_prompt,
-      aspect_ratio, result_media_id, pixai_task_id, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, project_id, title, background_id, character_ids_json, character_variations_json,
+      element_ids_json, placement_notes, context_media_ids_json, compiled_prompt,
+      negative_prompt, aspect_ratio, result_media_id, pixai_task_id, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     input.projectId,
     input.title.trim(),
     input.backgroundId ?? null,
     JSON.stringify(input.characterIds ?? []),
+    JSON.stringify(normalizeStringRecord(input.characterVariations)),
     JSON.stringify(input.elementIds ?? []),
     input.placementNotes?.trim() ?? "",
     JSON.stringify((input.contextMediaIds ?? []).slice(0, 3)),
@@ -180,9 +188,9 @@ export function updateIllustration(
   const now = new Date().toISOString();
   db.prepare(
     `UPDATE illustrations
-     SET title = ?, background_id = ?, character_ids_json = ?, element_ids_json = ?,
-         placement_notes = ?, context_media_ids_json = ?, compiled_prompt = ?,
-         negative_prompt = ?, aspect_ratio = ?, result_media_id = ?,
+     SET title = ?, background_id = ?, character_ids_json = ?, character_variations_json = ?,
+         element_ids_json = ?, placement_notes = ?, context_media_ids_json = ?,
+         compiled_prompt = ?, negative_prompt = ?, aspect_ratio = ?, result_media_id = ?,
          pixai_task_id = ?, status = ?, updated_at = ?
      WHERE id = ?`,
   ).run(
@@ -190,6 +198,11 @@ export function updateIllustration(
     patch.backgroundId !== undefined ? patch.backgroundId : existing.backgroundId,
     JSON.stringify(
       patch.characterIds !== undefined ? patch.characterIds : existing.characterIds,
+    ),
+    JSON.stringify(
+      patch.characterVariations !== undefined
+        ? normalizeStringRecord(patch.characterVariations)
+        : existing.characterVariations,
     ),
     JSON.stringify(
       patch.elementIds !== undefined ? patch.elementIds : existing.elementIds,

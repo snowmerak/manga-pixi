@@ -4,6 +4,8 @@ import {
   type BackgroundElementRecord,
   type BackgroundRecord,
   type CharacterRecord,
+  type CharacterVariationCategory,
+  type CharacterVariationRecord,
   type ProjectRecord,
 } from "@/lib/db";
 import type { LlmImagePart, LlmService } from "@/lib/llm";
@@ -194,6 +196,42 @@ export function buildCharacterSheetPrompt(params: {
   return joinPromptParts([
     "character design reference sheet, turnaround sheet, front view, three-quarter view, back view, facial expression close-ups, clean white background, consistent outfit and proportions, flat even lighting",
     core,
+    project.styleNotes,
+    "sharp lineart, anime illustration",
+  ]);
+}
+
+/**
+ * Builds a multi-view turnaround sheet prompt for an outfit/style variation of an existing character.
+ */
+export function buildCharacterVariationSheetPrompt(params: {
+  project: Pick<ProjectRecord, "styleNotes">;
+  character: Pick<
+    CharacterRecord,
+    "name" | "role" | "brief" | "detailedDescription" | "promptFragments"
+  >;
+  variation: Pick<
+    CharacterVariationRecord,
+    "name" | "category" | "brief" | "detailedDescription" | "promptFragments"
+  >;
+  hasBaseSheetReference?: boolean;
+}): string {
+  const { project, character, variation, hasBaseSheetReference } = params;
+  const variationCore =
+    variation.promptFragments.trim() ||
+    joinPromptParts([
+      character.promptFragments.trim(),
+      variation.brief.trim() || variation.detailedDescription.trim() || variation.name.trim(),
+    ]);
+
+  const baseSheetPrefix = hasBaseSheetReference
+    ? "Keep the exact same character identity, face, eyes, hair identity (unless explicitly altered below), art style, lineart weight, and head-to-body proportions from Image 1, changing ONLY the outfit and styling as specified below."
+    : undefined;
+
+  return joinPromptParts([
+    baseSheetPrefix,
+    "character design reference sheet, turnaround sheet, front view, three-quarter view, back view, facial expression close-ups, clean white background, consistent proportions, flat even lighting",
+    variationCore,
     project.styleNotes,
     "sharp lineart, anime illustration",
   ]);
@@ -416,6 +454,111 @@ export async function expandCharacterDescription(
               detailedDescription: "",
               promptFragments,
             },
+          }),
+  };
+}
+
+/**
+ * Expands an outfit/hairstyle/accessory/mood variation for an existing character while preserving identity.
+ */
+export async function expandCharacterVariation(
+  llmService: LlmService,
+  params: {
+    project: ProjectRecord;
+    character: CharacterRecord;
+    name: string;
+    category: CharacterVariationCategory;
+    brief: string;
+    existingDescription?: string;
+    baseSheetImage?: LlmImagePart;
+    variationImage?: LlmImagePart;
+    providerId?: string;
+    model?: string;
+  },
+  signal?: AbortSignal,
+): Promise<ExpandedCharacterResult> {
+  const systemInstruction = [
+    "You are an expert anime/manga character costume & style designer and PixAI prompt engineer.",
+    "Given an established base character design, create a coherent variation (outfit, hairstyle, accessory, or mood) while strictly preserving the character's core facial features, eyes, body proportions, and identity.",
+    "Return strictly valid JSON with keys:",
+    '- "detailedDescription": rich Korean specification describing how the base character looks in this variation (focusing on the changed outfit/hairstyle/styling details while keeping identity).',
+    '- "promptFragments": complete, standalone comma-separated English visual tags describing THIS character in THIS variation (include unchanging hair/eye/face identity traits PLUS the new outfit/hairstyle/accessory tags; NO background tags).',
+    '- "sheetPrompt": ready-to-use English prompt for generating a turnaround character sheet of this variation on a clean white background.',
+  ].join("\n");
+
+  const userLines = [
+    `Project Title: ${params.project.title}`,
+    params.project.styleNotes ? `Style Notes: ${params.project.styleNotes}` : null,
+    `Base Character Name: ${params.character.name}${params.character.role ? ` (${params.character.role})` : ""}`,
+    params.character.detailedDescription
+      ? `Base Character Description: ${params.character.detailedDescription}`
+      : null,
+    params.character.promptFragments
+      ? `Base Character Visual Tags: ${params.character.promptFragments}`
+      : null,
+    `Variation Name: ${params.name}`,
+    `Variation Category: ${params.category}`,
+    `Variation Brief: ${params.brief || params.name}`,
+    params.existingDescription
+      ? `Existing Variation Description to Refine: ${params.existingDescription}`
+      : null,
+    params.baseSheetImage
+      ? "Image 1 (or attached base character sheet) shows the base character's canonical appearance and art style; preserve their face, eyes, build, and identity."
+      : null,
+    params.variationImage
+      ? "An existing variation reference image is also attached for visual inspection."
+      : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const images: LlmImagePart[] = [];
+  if (params.baseSheetImage) images.push(params.baseSheetImage);
+  if (params.variationImage) images.push(params.variationImage);
+
+  const response = await llmService.generate({
+    providerId: params.providerId,
+    model: params.model,
+    signal,
+    request: {
+      systemInstruction,
+      responseFormat: "json",
+      temperature: 0.6,
+      maxOutputTokens: DEFAULT_LLM_MAX_TOKENS,
+      messages: [
+        {
+          role: "user",
+          text: userLines,
+          ...(images.length > 0 ? { images } : {}),
+        },
+      ],
+    },
+  });
+
+  const parsed = parseJsonFromLlmText<Record<string, unknown>>(response.text);
+  const promptFragments =
+    typeof parsed.promptFragments === "string" ? parsed.promptFragments.trim() : "";
+
+  return {
+    detailedDescription:
+      typeof parsed.detailedDescription === "string"
+        ? parsed.detailedDescription.trim()
+        : "",
+    promptFragments,
+    sheetPrompt:
+      typeof parsed.sheetPrompt === "string" && parsed.sheetPrompt.trim()
+        ? parsed.sheetPrompt.trim()
+        : buildCharacterVariationSheetPrompt({
+            project: params.project,
+            character: params.character,
+            variation: {
+              name: params.name,
+              category: params.category,
+              brief: params.brief,
+              detailedDescription: "",
+              promptFragments,
+            },
+            hasBaseSheetReference: Boolean(params.character.sheetMediaId),
           }),
   };
 }

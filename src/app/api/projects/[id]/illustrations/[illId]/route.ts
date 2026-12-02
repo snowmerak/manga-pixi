@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 
-import { deleteIllustration, updateIllustration } from "@/lib/db";
+import {
+  deleteIllustration,
+  normalizeStringRecord,
+  updateIllustration,
+} from "@/lib/db";
 import { getDb } from "@/lib/db/server";
 import {
   apiErrorResponse,
@@ -13,6 +17,7 @@ interface UpdateIllustrationBody {
   title?: unknown;
   backgroundId?: unknown;
   characterIds?: unknown;
+  characterVariations?: unknown;
   elementIds?: unknown;
   placementNotes?: unknown;
   contextMediaIds?: unknown;
@@ -65,6 +70,15 @@ export async function PATCH(
         ? {
             characterIds: body.characterIds.filter(
               (x): x is string => typeof x === "string",
+            ),
+          }
+        : {}),
+      ...(body.characterVariations &&
+      typeof body.characterVariations === "object" &&
+      !Array.isArray(body.characterVariations)
+        ? {
+            characterVariations: normalizeStringRecord(
+              body.characterVariations as Record<string, string>,
             ),
           }
         : {}),
