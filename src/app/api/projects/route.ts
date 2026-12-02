@@ -2,11 +2,16 @@ import { NextResponse } from "next/server";
 
 import {
   createProject,
+  getMediaAssetById,
   listProjects,
   PROJECT_MODES,
   type ProjectMode,
 } from "@/lib/db";
 import { getDb } from "@/lib/db/server";
+import {
+  validatePixaiStyleInput,
+  validateProjectPixaiLorasInput,
+} from "@/lib/pixai";
 import { apiErrorResponse, HttpValidationError, parseJsonBody } from "../_lib/http";
 
 interface CreateProjectBody {
@@ -15,6 +20,9 @@ interface CreateProjectBody {
   synopsis?: unknown;
   styleNotes?: unknown;
   pixaiModelVersionId?: unknown;
+  pixaiStyle?: unknown;
+  pixaiLoras?: unknown;
+  styleReferenceMediaId?: unknown;
 }
 
 function isProjectMode(value: unknown): value is ProjectMode {
@@ -52,7 +60,36 @@ export async function POST(request: Request) {
               );
             })();
 
-    const project = createProject(getDb(), {
+    const db = getDb();
+    let pixaiStyle = null;
+    let pixaiLoras = [] as ReturnType<typeof validateProjectPixaiLorasInput>;
+    try {
+      if (body.pixaiStyle !== undefined) {
+        pixaiStyle = validatePixaiStyleInput(body.pixaiStyle);
+      }
+      if (body.pixaiLoras !== undefined) {
+        pixaiLoras = validateProjectPixaiLorasInput(body.pixaiLoras);
+      }
+    } catch (err) {
+      throw new HttpValidationError(
+        err instanceof Error ? err.message : "Invalid style/LoRA configuration.",
+      );
+    }
+
+    let styleReferenceMediaId: string | null = null;
+    if (typeof body.styleReferenceMediaId === "string" && body.styleReferenceMediaId.trim()) {
+      const mediaId = body.styleReferenceMediaId.trim();
+      if (!getMediaAssetById(db, mediaId)) {
+        throw new HttpValidationError(
+          `Media asset "${mediaId}" not found.`,
+          "MEDIA_NOT_FOUND",
+          400,
+        );
+      }
+      styleReferenceMediaId = mediaId;
+    }
+
+    const project = createProject(db, {
       title,
       mode,
       synopsis: typeof body.synopsis === "string" ? body.synopsis : "",
@@ -61,6 +98,9 @@ export async function POST(request: Request) {
         typeof body.pixaiModelVersionId === "string"
           ? body.pixaiModelVersionId
           : undefined,
+      pixaiStyle,
+      pixaiLoras,
+      styleReferenceMediaId,
     });
 
     return NextResponse.json({ ok: true, project }, { status: 201 });

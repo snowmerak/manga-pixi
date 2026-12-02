@@ -650,4 +650,183 @@ describe("GenerationJobRunner", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("applies project pixaiStyle, pixaiLoras, and styleReferenceMediaId across generation jobs", async () => {
+    const anchorAsset = mediaStore.saveBuffer({
+      buffer: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+      mimeType: "image/png",
+      source: "pixai",
+    });
+    db.prepare("UPDATE media_assets SET pixai_media_id = ? WHERE id = ?").run(
+      "pix-style-anchor",
+      anchorAsset.id,
+    );
+
+    const project = createProject(db, {
+      title: "화풍/LoRA 통일 테스트",
+      mode: "manga",
+      pixaiStyle: { type: "preset", key: "moe-pastel" },
+      pixaiLoras: [
+        {
+          modelId: "2057654211920869638",
+          title: "Cinematic Lighting",
+          weight: 0.75,
+          triggerWords: "cinematic lighting",
+        },
+      ],
+      styleReferenceMediaId: anchorAsset.id,
+    });
+
+    const anchorChar = createCharacter(db, {
+      projectId: project.id,
+      name: "기존 앵커 캐릭터",
+      promptFragments: "1girl, black bob hair",
+      sheetMediaId: anchorAsset.id,
+    });
+    const newChar = createCharacter(db, {
+      projectId: project.id,
+      name: "신규 캐릭터",
+      promptFragments: "1girl, long brown hair, gray hoodie",
+    });
+    const ill = createIllustration(db, {
+      projectId: project.id,
+      title: "삽화",
+      compiledPrompt: "1girl smiling in cafe",
+      negativePrompt: "lowres",
+    });
+    const page = createMangaPage(db, {
+      projectId: project.id,
+      title: "1p",
+      layoutTemplate: "3-vertical-webtoon",
+    });
+    const panel = page.panels[0]!;
+    updateMangaPanel(db, panel.id, {
+      compiledPrompt: "close-up girl nodding",
+      negativePrompt: "lowres",
+    });
+
+    const capturedPayloads: Array<Record<string, unknown>> = [];
+    let taskCounter = 0;
+    const pixaiFetch = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      taskCounter += 1;
+      const parsed = init?.body
+        ? (JSON.parse(String(init.body)) as Record<string, unknown>)
+        : {};
+      capturedPayloads.push(parsed);
+      return jsonResponse({
+        id: `pix-style-task-${taskCounter}`,
+        status: "completed",
+        createdAt: "2026-12-02T00:00:00.000Z",
+        updatedAt: "2026-12-02T00:00:01.000Z",
+        outputs: {
+          mediaIds: [`pix-style-media-${taskCounter}`],
+          mediaUrls: [`https://images-ng.pixai.art/images/orig/s-${taskCounter}.png`],
+        },
+      });
+    });
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn<typeof fetch>().mockImplementation(
+      async () =>
+        new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        }),
+    );
+
+    try {
+      const runner = new GenerationJobRunner({
+        db,
+        mediaStore,
+        llmService: new LlmService(db),
+        pixaiClientFactory: () =>
+          new PixaiClient({ apiKey: "test-pixai", fetch: pixaiFetch }),
+      });
+
+      // 1) New character inherits styleReferenceMediaId as Image 1 + style directive + style + loras
+      runner.enqueue({
+        kind: "pixai-generate-asset",
+        projectId: project.id,
+        targetType: "character-sheet",
+        targetId: newChar.id,
+      });
+      await runner.waitForIdle();
+
+      // 2) Same new character with useProjectStyleReference: false skips styleReferenceMediaId
+      runner.enqueue({
+        kind: "pixai-generate-asset",
+        projectId: project.id,
+        targetType: "character-sheet",
+        targetId: newChar.id,
+        useProjectStyleReference: false,
+      });
+      await runner.waitForIdle();
+
+      // 3) Character whose own sheet IS styleReferenceMediaId skips self-referencing as anchor
+      runner.enqueue({
+        kind: "pixai-generate-asset",
+        projectId: project.id,
+        targetType: "character-sheet",
+        targetId: anchorChar.id,
+      });
+      await runner.waitForIdle();
+
+      // 4) Illustration & panel inherit style + loras without mangling contextImages
+      runner.enqueue({
+        kind: "pixai-generate-illustration",
+        projectId: project.id,
+        illustrationId: ill.id,
+      });
+      await runner.waitForIdle();
+
+      runner.enqueue({
+        kind: "pixai-generate-panel",
+        projectId: project.id,
+        pageId: page.id,
+        panelId: panel.id,
+      });
+      await runner.waitForIdle();
+
+      expect(capturedPayloads).toHaveLength(5);
+
+      const expectedStyle = { type: "preset", key: "moe-pastel" };
+      const expectedLoras = [
+        {
+          modelId: "2057654211920869638",
+          weight: 0.75,
+          triggerWords: "cinematic lighting",
+        },
+      ];
+
+      // Payload 0: style anchor applied
+      expect(capturedPayloads[0]?.style).toEqual(expectedStyle);
+      expect(capturedPayloads[0]?.loras).toEqual(expectedLoras);
+      expect(capturedPayloads[0]?.contextImages).toEqual(["pix-style-anchor"]);
+      expect(String(capturedPayloads[0]?.prompt)).toContain(
+        "Adopt ONLY the exact art style",
+      );
+
+      // Payload 1: opted out via useProjectStyleReference=false
+      expect(capturedPayloads[1]?.style).toEqual(expectedStyle);
+      expect(capturedPayloads[1]?.loras).toEqual(expectedLoras);
+      expect(capturedPayloads[1]?.contextImages).toBeUndefined();
+      expect(String(capturedPayloads[1]?.prompt)).not.toContain(
+        "Adopt ONLY the exact art style",
+      );
+
+      // Payload 2: anchor character skips duplicating itself as style reference
+      expect(capturedPayloads[2]?.contextImages).toBeUndefined();
+      expect(String(capturedPayloads[2]?.prompt)).not.toContain(
+        "Adopt ONLY the exact art style",
+      );
+
+      // Payload 3 & 4: illustration and manga panel inherit style + loras
+      expect(capturedPayloads[3]?.style).toEqual(expectedStyle);
+      expect(capturedPayloads[3]?.loras).toEqual(expectedLoras);
+      expect(capturedPayloads[4]?.style).toEqual(expectedStyle);
+      expect(capturedPayloads[4]?.loras).toEqual(expectedLoras);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

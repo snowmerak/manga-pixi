@@ -44,6 +44,7 @@ export type EnqueueJobInput =
       negativePrompt?: string;
       aspectRatio?: PixaiAspectRatio;
       contextMediaIds?: string[];
+      useProjectStyleReference?: boolean;
       mode?: PixaiInferenceMode;
     }
   | {

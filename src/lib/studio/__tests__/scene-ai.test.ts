@@ -30,6 +30,9 @@ const SAMPLE_PROJECT: ProjectRecord = {
   synopsis: "폐쇄된 기차역에서 재회하는 두 사람",
   styleNotes: "clean anime manga lineart, cinematic lighting",
   pixaiModelVersionId: "2024383379556065549",
+  pixaiStyle: null,
+  pixaiLoras: [],
+  styleReferenceMediaId: null,
   createdAt: "2026-12-02T00:00:00.000Z",
   updatedAt: "2026-12-02T00:00:00.000Z",
 };

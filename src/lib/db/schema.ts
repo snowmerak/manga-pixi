@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 import type { LlmModelInfo } from "@/lib/llm/types";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const DEFAULT_GEMINI_MODELS: LlmModelInfo[] = [
   { id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash" },
@@ -209,6 +209,12 @@ CREATE INDEX IF NOT EXISTS idx_generation_jobs_project ON generation_jobs(projec
 CREATE INDEX IF NOT EXISTS idx_generation_jobs_status ON generation_jobs(status);
 `;
 
+const MIGRATION_V3_SQL = `
+ALTER TABLE projects ADD COLUMN pixai_style_json TEXT;
+ALTER TABLE projects ADD COLUMN pixai_loras_json TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE projects ADD COLUMN style_reference_media_id TEXT REFERENCES media_assets(id) ON DELETE SET NULL;
+`;
+
 function refreshDefaultGeminiSeedIfNeeded(db: DatabaseSync): void {
   const row = db
     .prepare("SELECT models_json FROM llm_providers WHERE id = ?")
@@ -265,6 +271,19 @@ export function runMigrations(db: DatabaseSync): void {
     try {
       db.exec(MIGRATION_V2_SQL);
       refreshDefaultGeminiSeedIfNeeded(db);
+      db.exec("PRAGMA user_version = 2;");
+      db.exec("COMMIT;");
+      version = 2;
+    } catch (error) {
+      db.exec("ROLLBACK;");
+      throw error;
+    }
+  }
+
+  if (version < 3) {
+    db.exec("BEGIN;");
+    try {
+      db.exec(MIGRATION_V3_SQL);
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       db.exec("COMMIT;");
     } catch (error) {

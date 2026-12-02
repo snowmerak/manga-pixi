@@ -7,3 +7,4 @@ export {
   PixaiTimeoutError,
 } from "./errors";
 export * from "./types";
+export * from "./style-presets";

@@ -181,4 +181,56 @@ describe("SQLite database & repositories", () => {
       db.close();
     }
   });
+
+  it("persists pixaiStyle, pixaiLoras, and styleReferenceMediaId on schema v3", () => {
+    const db = openDatabase(":memory:");
+    try {
+      const ver = db.prepare("PRAGMA user_version").get() as { user_version: number };
+      expect(ver.user_version).toBe(3);
+      expect(SCHEMA_VERSION).toBe(3);
+
+      const anchor = insertMediaAsset(db, {
+        id: "anchor-1",
+        filePath: "anchor-1.png",
+        mimeType: "image/png",
+        byteSize: 256,
+        source: "pixai",
+      });
+
+      const created = createProject(db, {
+        title: "화풍 고정 프로젝트",
+        mode: "manga",
+        pixaiStyle: { type: "preset", key: "moe-pastel" },
+        pixaiLoras: [
+          {
+            modelId: "2057654211920869638",
+            parentModelId: "1783172360606625033",
+            title: "Cinematic Lighting",
+            weight: 0.75,
+            triggerWords: "cinematic lighting",
+          },
+        ],
+        styleReferenceMediaId: anchor.id,
+      });
+
+      expect(created.pixaiStyle).toEqual({ type: "preset", key: "moe-pastel" });
+      expect(created.pixaiLoras).toHaveLength(1);
+      expect(created.pixaiLoras[0]?.modelId).toBe("2057654211920869638");
+      expect(created.styleReferenceMediaId).toBe("anchor-1");
+
+      const updated = updateProject(db, created.id, {
+        pixaiStyle: { type: "custom", custom: "soft cel anime style" },
+        pixaiLoras: [],
+        styleReferenceMediaId: null,
+      });
+      expect(updated?.pixaiStyle).toEqual({
+        type: "custom",
+        custom: "soft cel anime style",
+      });
+      expect(updated?.pixaiLoras).toEqual([]);
+      expect(updated?.styleReferenceMediaId).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
 });

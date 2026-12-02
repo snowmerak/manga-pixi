@@ -94,6 +94,10 @@ function parseEnqueueInput(raw: Record<string, unknown>): EnqueueJobInput {
         contextMediaIds: Array.isArray(raw.contextMediaIds)
           ? raw.contextMediaIds.filter((x): x is string => typeof x === "string")
           : undefined,
+        useProjectStyleReference:
+          typeof raw.useProjectStyleReference === "boolean"
+            ? raw.useProjectStyleReference
+            : undefined,
         mode: isOneOf<PixaiInferenceMode>(raw.mode, PIXAI_INFERENCE_MODES)
           ? raw.mode
           : undefined,

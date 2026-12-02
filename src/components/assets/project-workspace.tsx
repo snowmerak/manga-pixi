@@ -13,11 +13,14 @@ import type { IllustrationRecord } from "@/lib/db/repositories/illustrations";
 import type { MangaPageRecord } from "@/lib/db/repositories/manga";
 import type { ProjectRecord } from "@/lib/db/repositories/projects";
 import type { PublicLlmProvider } from "@/lib/db/repositories/providers";
+import { formatPixaiStyleLabel } from "@/lib/pixai/style-presets";
 import { BackgroundsManager } from "./backgrounds-manager";
 import { CharactersManager } from "./characters-manager";
 import { ElementsManager } from "./elements-manager";
+import { ProjectStyleSettings } from "./project-style-settings";
 
 type WorkspaceTab =
+  | "style"
   | "backgrounds"
   | "elements"
   | "characters"
@@ -223,6 +226,31 @@ export function ProjectWorkspace({
                   화풍 메모: {project.styleNotes}
                 </p>
               ) : null}
+              <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setTab("style")}
+                  className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-300"
+                >
+                  스타일: {formatPixaiStyleLabel(project.pixaiStyle)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab("style")}
+                  className="rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300"
+                >
+                  LoRA {project.pixaiLoras.length}개
+                </button>
+                {project.styleReferenceMediaId ? (
+                  <button
+                    type="button"
+                    onClick={() => setTab("style")}
+                    className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300"
+                  >
+                    화풍 참고 이미지 활성
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             {providers.length > 0 ? (
@@ -270,6 +298,17 @@ export function ProjectWorkspace({
           </div>
 
           <nav className="flex flex-wrap gap-2" aria-label="Asset workspace tabs">
+            <button
+              type="button"
+              onClick={() => setTab("style")}
+              className={`rounded-lg px-3.5 py-2 text-xs font-medium transition sm:text-sm ${
+                tab === "style"
+                  ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                  : "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300"
+              }`}
+            >
+              0. 화풍 · LoRA
+            </button>
             <button
               type="button"
               onClick={() => setTab("backgrounds")}
@@ -328,6 +367,16 @@ export function ProjectWorkspace({
           </nav>
         </header>
 
+        {tab === "style" ? (
+          <ProjectStyleSettings
+            project={project}
+            characters={characters}
+            backgrounds={backgrounds}
+            illustrations={illustrations}
+            onRefresh={refreshAssets}
+          />
+        ) : null}
+
         {tab === "backgrounds" ? (
           <BackgroundsManager
             projectId={project.id}
@@ -359,6 +408,7 @@ export function ProjectWorkspace({
           <CharactersManager
             projectId={project.id}
             characters={characters}
+            projectStyleReferenceMediaId={project.styleReferenceMediaId}
             selectedProviderId={selectedProviderId}
             selectedModel={selectedModel}
             onRefresh={refreshAssets}

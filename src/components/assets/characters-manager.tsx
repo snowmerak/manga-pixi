@@ -11,6 +11,7 @@ import { uploadLocalMediaFile } from "./pixai-job-runner";
 interface CharactersManagerProps {
   projectId: string;
   characters: CharacterRecord[];
+  projectStyleReferenceMediaId?: string | null;
   selectedProviderId: string;
   selectedModel: string;
   onRefresh: () => Promise<void>;
@@ -21,6 +22,7 @@ const SHEET_ASPECTS: PixaiAspectRatio[] = ["16:9", "3:2", "4:3", "1:1"];
 export function CharactersManager({
   projectId,
   characters,
+  projectStyleReferenceMediaId,
   selectedProviderId,
   selectedModel,
   onRefresh,
@@ -190,6 +192,7 @@ export function CharactersManager({
             key={`${activeChar.id}:${activeChar.updatedAt}`}
             projectId={projectId}
             activeChar={activeChar}
+            projectStyleReferenceMediaId={projectStyleReferenceMediaId}
             selectedProviderId={selectedProviderId}
             selectedModel={selectedModel}
             onRefresh={onRefresh}
@@ -207,12 +210,14 @@ export function CharactersManager({
 function CharacterEditor({
   projectId,
   activeChar,
+  projectStyleReferenceMediaId,
   selectedProviderId,
   selectedModel,
   onRefresh,
 }: {
   projectId: string;
   activeChar: CharacterRecord;
+  projectStyleReferenceMediaId?: string | null;
   selectedProviderId: string;
   selectedModel: string;
   onRefresh: () => Promise<void>;
@@ -236,6 +241,7 @@ function CharacterEditor({
   const [customSheetPrompt, setCustomSheetPrompt] = useState<string | null>(null);
   const [aspectRatio, setAspectRatio] = useState<PixaiAspectRatio>("16:9");
   const [useSheetForLlm, setUseSheetForLlm] = useState(false);
+  const [useProjectStyleRef, setUseProjectStyleRef] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const activeTargetJobs = getActiveJobsForTarget(activeChar.id);
@@ -317,6 +323,7 @@ function CharacterEditor({
       promptOverride: sheetPromptValue.trim() || undefined,
       aspectRatio,
       contextMediaIds: activeChar.sheetMediaId ? [activeChar.sheetMediaId] : [],
+      useProjectStyleReference: useProjectStyleRef,
     });
   }
 
@@ -541,6 +548,20 @@ function CharacterEditor({
             </label>
           </div>
         </div>
+
+        {projectStyleReferenceMediaId &&
+        projectStyleReferenceMediaId !== activeChar.sheetMediaId ? (
+          <label className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+            <input
+              type="checkbox"
+              checked={useProjectStyleRef}
+              onChange={(e) => setUseProjectStyleRef(e.target.checked)}
+            />
+            <span>
+              프로젝트 화풍 참고 이미지 적용 (인물은 새로 생성하고 그림체·비율만 참조)
+            </span>
+          </label>
+        ) : null}
 
         {sheetPromptValue ? (
           <div>

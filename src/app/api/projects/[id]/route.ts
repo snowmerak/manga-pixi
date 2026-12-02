@@ -2,12 +2,17 @@ import { NextResponse } from "next/server";
 
 import {
   deleteProject,
+  getMediaAssetById,
   getProjectById,
   PROJECT_MODES,
   updateProject,
   type ProjectMode,
 } from "@/lib/db";
 import { getDb } from "@/lib/db/server";
+import {
+  validatePixaiStyleInput,
+  validateProjectPixaiLorasInput,
+} from "@/lib/pixai";
 import {
   apiErrorResponse,
   HttpValidationError,
@@ -20,6 +25,9 @@ interface UpdateProjectBody {
   synopsis?: unknown;
   styleNotes?: unknown;
   pixaiModelVersionId?: unknown;
+  pixaiStyle?: unknown;
+  pixaiLoras?: unknown;
+  styleReferenceMediaId?: unknown;
 }
 
 function isProjectMode(value: unknown): value is ProjectMode {
@@ -62,13 +70,61 @@ export async function PATCH(
       throw new HttpValidationError("`title` cannot be empty.");
     }
 
-    const updated = updateProject(getDb(), id, {
+    const db = getDb();
+    let parsedPixaiStyle: ReturnType<typeof validatePixaiStyleInput> | undefined;
+    let parsedPixaiLoras:
+      | ReturnType<typeof validateProjectPixaiLorasInput>
+      | undefined;
+
+    try {
+      if (body.pixaiStyle !== undefined) {
+        parsedPixaiStyle = validatePixaiStyleInput(body.pixaiStyle);
+      }
+      if (body.pixaiLoras !== undefined) {
+        parsedPixaiLoras = validateProjectPixaiLorasInput(body.pixaiLoras);
+      }
+    } catch (err) {
+      throw new HttpValidationError(
+        err instanceof Error ? err.message : "Invalid style/LoRA configuration.",
+      );
+    }
+
+    let parsedStyleReferenceMediaId: string | null | undefined;
+    if (body.styleReferenceMediaId !== undefined) {
+      if (
+        body.styleReferenceMediaId === null ||
+        body.styleReferenceMediaId === ""
+      ) {
+        parsedStyleReferenceMediaId = null;
+      } else if (typeof body.styleReferenceMediaId === "string") {
+        const mediaId = body.styleReferenceMediaId.trim();
+        if (!getMediaAssetById(db, mediaId)) {
+          throw new HttpValidationError(
+            `Media asset "${mediaId}" not found.`,
+            "MEDIA_NOT_FOUND",
+            400,
+          );
+        }
+        parsedStyleReferenceMediaId = mediaId;
+      } else {
+        throw new HttpValidationError(
+          "`styleReferenceMediaId` must be a string or null.",
+        );
+      }
+    }
+
+    const updated = updateProject(db, id, {
       ...(typeof body.title === "string" ? { title: body.title } : {}),
       ...(body.mode !== undefined ? { mode: body.mode } : {}),
       ...(typeof body.synopsis === "string" ? { synopsis: body.synopsis } : {}),
       ...(typeof body.styleNotes === "string" ? { styleNotes: body.styleNotes } : {}),
       ...(typeof body.pixaiModelVersionId === "string"
         ? { pixaiModelVersionId: body.pixaiModelVersionId }
+        : {}),
+      ...(parsedPixaiStyle !== undefined ? { pixaiStyle: parsedPixaiStyle } : {}),
+      ...(parsedPixaiLoras !== undefined ? { pixaiLoras: parsedPixaiLoras } : {}),
+      ...(parsedStyleReferenceMediaId !== undefined
+        ? { styleReferenceMediaId: parsedStyleReferenceMediaId }
         : {}),
     });
 

@@ -33,13 +33,16 @@ import {
 } from "@/lib/db";
 import type { LlmImagePart, LlmService } from "@/lib/llm";
 import {
+  MAX_PROJECT_LORAS,
   PIXAI_ASPECT_RATIOS,
   PIXAI_MODELS,
   type CreateImageRequest,
   type PixaiAspectRatio,
   type PixaiClient,
   type PixaiInferenceMode,
+  type PixaiStyle,
   type PixaiTask,
+  type ProjectPixaiLora,
 } from "@/lib/pixai";
 import type { LocalMediaStore } from "@/lib/storage";
 import {
@@ -921,6 +924,8 @@ export class GenerationJobRunner {
       aspectRatio?: PixaiAspectRatio;
       contextMediaIds?: string[];
       mode?: PixaiInferenceMode;
+      style?: PixaiStyle | null;
+      loras?: ProjectPixaiLora[];
       targetType: string | null;
       targetId: string | null;
     },
@@ -945,6 +950,18 @@ export class GenerationJobRunner {
       }
     }
 
+    const supportsTsubakiStyle =
+      params.modelVersionId === PIXAI_MODELS.TSUBAKI_3 ||
+      params.modelVersionId === PIXAI_MODELS.TSUBAKI_2;
+    const mappedLoras = (params.loras ?? [])
+      .filter((l) => l.modelId.trim().length > 0)
+      .slice(0, MAX_PROJECT_LORAS)
+      .map((l) => ({
+        modelId: l.modelId.trim(),
+        weight: l.weight,
+        ...(l.triggerWords?.trim() ? { triggerWords: l.triggerWords.trim() } : {}),
+      }));
+
     updateJob(this.db, jobId, { stage: "PixAI 생성 요청 전송 중" });
     const payload: CreateImageRequest = {
       modelVersionId: params.modelVersionId,
@@ -954,6 +971,8 @@ export class GenerationJobRunner {
       promptHelper: "disable",
       ...(contextImages.length > 0 ? { contextImages } : {}),
       ...(params.mode ? { mode: params.mode } : {}),
+      ...(params.style && supportsTsubakiStyle ? { style: params.style } : {}),
+      ...(mappedLoras.length > 0 ? { loras: mappedLoras } : {}),
     };
 
     const created = await pixaiClient.createImage(payload);
@@ -1002,11 +1021,14 @@ export class GenerationJobRunner {
   ): Promise<void> {
     const project = this.requireProject(input.projectId);
     let autoPrompt = "";
+    let ownTargetMediaId: string | null = null;
     if (input.targetType === "background") {
       const bg = this.requireBackground(input.projectId, input.targetId);
+      ownTargetMediaId = bg.referenceMediaId;
       autoPrompt = buildBackgroundReferencePrompt({ project, background: bg });
     } else if (input.targetType === "element") {
       const el = this.requireElement(input.projectId, input.targetId);
+      ownTargetMediaId = el.referenceMediaId;
       const parentBg = el.backgroundId
         ? getBackgroundById(this.db, el.backgroundId)
         : null;
@@ -1017,12 +1039,32 @@ export class GenerationJobRunner {
       });
     } else {
       const ch = this.requireCharacter(input.projectId, input.targetId);
+      ownTargetMediaId = ch.sheetMediaId;
       autoPrompt = buildCharacterSheetPrompt({ project, character: ch });
     }
 
-    const promptUsed = input.promptOverride?.trim() || autoPrompt;
+    let promptUsed = input.promptOverride?.trim() || autoPrompt;
     if (!promptUsed) {
       throw new JobValidationError("Prompt cannot be empty.");
+    }
+
+    let contextMediaIds = [...(input.contextMediaIds ?? [])];
+    const modelVersionId = project.pixaiModelVersionId || PIXAI_MODELS.TSUBAKI_3;
+    const styleRefId = project.styleReferenceMediaId?.trim() || "";
+    if (
+      styleRefId &&
+      input.useProjectStyleReference !== false &&
+      modelVersionId === PIXAI_MODELS.TSUBAKI_3 &&
+      styleRefId !== ownTargetMediaId &&
+      !contextMediaIds.includes(styleRefId)
+    ) {
+      contextMediaIds = [styleRefId, ...contextMediaIds].slice(0, 3);
+      const styleDirective =
+        input.targetType === "character-sheet" ||
+        input.targetType === "character-extra"
+          ? "Adopt ONLY the exact art style, lineart weight, shading technique, eye rendering style, and head-to-body proportions of Image 1; do NOT copy Image 1's character hair, face, pose, or outfit. Draw a completely different character: "
+          : "Adopt ONLY the exact art style, brushwork, lineart weight, and color rendering of Image 1; do NOT copy Image 1's subjects or characters. ";
+      promptUsed = `${styleDirective}${promptUsed}`;
     }
 
     const defaultNeg =
@@ -1031,12 +1073,14 @@ export class GenerationJobRunner {
         : "lowres, worst quality, low quality, bad anatomy, watermark, signature";
 
     await this.runAndPollPixaiCreate(jobId, {
-      modelVersionId: project.pixaiModelVersionId || PIXAI_MODELS.TSUBAKI_3,
+      modelVersionId,
       prompt: promptUsed,
       negativePrompt: input.negativePrompt?.trim() || defaultNeg,
       aspectRatio: input.aspectRatio ?? DEFAULT_ASPECT_BY_TARGET[input.targetType],
-      contextMediaIds: input.contextMediaIds,
+      contextMediaIds,
       mode: input.mode,
+      style: project.pixaiStyle,
+      loras: project.pixaiLoras,
       targetType: input.targetType,
       targetId: input.targetId,
     });
@@ -1072,6 +1116,8 @@ export class GenerationJobRunner {
       aspectRatio: asAspectRatio(ill.aspectRatio),
       contextMediaIds: ill.contextMediaIds,
       mode: input.mode,
+      style: project.pixaiStyle,
+      loras: project.pixaiLoras,
       targetType: "illustration",
       targetId: ill.id,
     });
@@ -1092,6 +1138,8 @@ export class GenerationJobRunner {
       aspectRatio: asAspectRatio(panel.aspectRatio),
       contextMediaIds: panel.contextMediaIds,
       mode: input.mode,
+      style: project.pixaiStyle,
+      loras: project.pixaiLoras,
       targetType: "manga-panel",
       targetId: panel.id,
     });

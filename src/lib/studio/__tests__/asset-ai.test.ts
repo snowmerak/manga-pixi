@@ -26,6 +26,9 @@ const SAMPLE_PROJECT = {
   synopsis: "방과 후 옥상에서 마주치는 두 학생",
   styleNotes: "clean manga ink lineart, soft cel shading",
   pixaiModelVersionId: "2024383379556065549",
+  pixaiStyle: null,
+  pixaiLoras: [],
+  styleReferenceMediaId: null,
   createdAt: "2026-12-02T00:00:00.000Z",
   updatedAt: "2026-12-02T00:00:00.000Z",
 };
